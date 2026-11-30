@@ -8,13 +8,14 @@ Suggested **Release title:** `Background Music 0.5.0-dp.1 (DPA Fork)`
 
 ## Download / ダウンロード
 
-**English:** Requires **macOS 12.0** or later. Download **BackgroundMusic-0.5.0-dp.1.unsigned.pkg**, then install (see Gatekeeper note below). **DPA** = [DigiPressApps](https://github.com/DigiPressApps).
+**English:** Requires **macOS 12.0** or later. Download **BackgroundMusic-0.5.0-dp.1.pkg**, double-click to install. No Terminal required. **DPA** = [DigiPressApps](https://github.com/DigiPressApps).
 
-**日本語:** **macOS 12.0** 以降。**BackgroundMusic-0.5.0-dp.1.unsigned.pkg** をダウンロードしてインストール（Gatekeeper の注意は下記）。**DPA** は DigiPressApps の略称です。
+**日本語:** **macOS 12.0** 以降。**BackgroundMusic-0.5.0-dp.1.pkg** をダウンロードし、ダブルクリックでインストール。ターミナル不要。**DPA** は DigiPressApps の略称です。
 
-> **Unsigned build / 未署名ビルド:** Notarization is not applied yet. On first open, use **右クリック → 開く** if macOS blocks the installer.  
-> 公証前のパッケージです。ブロックされた場合は **右クリック → 開く** で起動してください。
+> **Signed & notarized / 署名・公証済み:** Developer ID + Apple notarization. Gatekeeper should accept a normal double-click install.  
+> Developer ID 署名・Apple 公証済みです。通常はダブルクリックでインストールできます。
 
+**Checksum (SHA256):** `1e3f769ce5bfd01e5deca1ac998736eb7968703bc674f89407ffa07173e6271a`
 ---
 
 ## Critical fix vs upstream 0.5.0 / 本家 0.5.0 からの致命的修正
