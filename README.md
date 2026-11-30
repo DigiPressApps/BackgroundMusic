@@ -86,7 +86,7 @@ When the menu-bar icon appears, you are ready.
 + **アプリ別音量・パンの保存** — 再起動後も設定を維持
 + **再生開始時に音量を自動復元** — Finder の MP3 プレビューなど
 + **Safari / Chrome 等** のメディア再生にも音量スライダーが届きやすい（本家 0.5.0 由来）
-+ **長時間稼働時のメニューバーメモリ肥大を抑制** — SF Symbol 依存の削減、不要な UI 更新の抑制など（macOS 26 向け）
++ **本家 0.5.0 の致命的メモリリークを修正** — 長時間稼働で数 GB まで肥大するメニューバーリーク（SF Symbol／閉鎖中スライダー更新／過剰リスナー）を修正（macOS 26 向け）
 
 Based on [kyleneideck/BackgroundMusic](https://github.com/kyleneideck/BackgroundMusic). Not on the Mac App Store. Still alpha software.
 
@@ -110,7 +110,7 @@ Based on [kyleneideck/BackgroundMusic](https://github.com/kyleneideck/Background
 + **Automatic volume restore when playback starts** — e.g. Finder Quick Look previews
 + **Driver past-client volume map** — volumes apply even before a HAL client registers
 + **Browser helper routing** — Safari / Chrome / Whale helpers (from upstream 0.5.0)
-+ **Menu-bar memory growth mitigations (macOS 26)** — bitmap status-bar volume icons (no SF Symbols), skip redundant status-item / output-slider updates, narrower volume property listeners
++ **Critical memory-leak fix vs upstream 0.5.0 (macOS 26)** — upstream can climb to multi‑GB; DPA uses bitmap status-bar icons (no SF Symbols), menu-open-only output-slider sync, and narrower volume listeners
 
 Minimum OS: **macOS 12.0+**.
 
