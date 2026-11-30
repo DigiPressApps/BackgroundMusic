@@ -46,4 +46,4 @@ BGMDriver/BGMDriver/DeviceClients/BGM_Clients.cpp
 
 - [ ] Mac 再起動後、保存したアプリ音量がスライダーと実音量の両方に反映される
 - [ ] Finder Quick Look / Chrome（**BGM 起動後に Chrome を起動または再起動**）でスライダーが効く
-- [ ] 長時間稼働で BGMApp メモリが GB 級に増加しない（本家 v0.5.0 由来の調査対象）
+- [x] 長時間稼働で BGMApp メモリが GB 級に増加しない（ステータスバー／音量 UI の肥大抑制を 0.5.0-dp.1 に反映）
