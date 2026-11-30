@@ -27,12 +27,11 @@ src="Images/README/pkg-icon.png" width="32" height="32" align="absmiddle" />
 | | |
 |---|---|
 | **Latest release** | [v0.5.0-dp.1](https://github.com/DigiPressApps/BackgroundMusic/releases/tag/v0.5.0-dp.1) |
-| **Installer** | [BackgroundMusic-0.5.0-dp.1.unsigned.pkg](https://github.com/DigiPressApps/BackgroundMusic/releases/download/v0.5.0-dp.1/BackgroundMusic-0.5.0-dp.1.unsigned.pkg) |
+| **Installer** | [BackgroundMusic-0.5.0-dp.1.pkg](https://github.com/DigiPressApps/BackgroundMusic/releases/download/v0.5.0-dp.1/BackgroundMusic-0.5.0-dp.1.pkg) |
 | **Previous** | [v0.4.4-dp.1](https://github.com/DigiPressApps/BackgroundMusic/releases/tag/v0.4.4-dp.1) |
 | **Always newest** | https://github.com/DigiPressApps/BackgroundMusic/releases/latest |
 
-> **未署名 / Unsigned:** `0.5.0-dp.1` の pkg は公証前です。インストール時にブロックされたら **右クリック → 開く** を使ってください。  
-> This build is **not notarized** yet. If macOS blocks it, use **Right-click → Open**.
+> **署名・公証済み / Signed & notarized:** Developer ID + Apple notarization. Double-click to install.
 
 ### ② インストール / Install
 
@@ -41,7 +40,6 @@ src="Images/README/pkg-icon.png" width="32" height="32" align="absmiddle" />
 1. ダウンロードした **`.pkg`** をダブルクリック / Double-click the **`.pkg`**
 2. 画面の指示に従う（管理者パスワードを求められることがあります）/ Follow the installer
 3. **アプリケーション** から **Background Music** を起動 / Open **Background Music** from **Applications**
-
 メニューバーにアイコンが表示されれば成功です。  
 When the menu-bar icon appears, you are ready.
 
