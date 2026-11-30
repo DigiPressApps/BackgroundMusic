@@ -244,6 +244,7 @@ static NSString* const kOptShowDockIcon      = @"--show-dock-icon";
 }
 
 - (void) menuWillOpen:(NSMenu*)menu {
+#pragma unused(menu)
     if (@available(macOS 10.16, *)) {
         // Set menu offset and check for any active menu items
         float menuOffset = 12.0;

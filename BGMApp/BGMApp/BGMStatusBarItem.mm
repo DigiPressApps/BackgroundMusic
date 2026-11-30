@@ -34,6 +34,24 @@
 static CGFloat const kStatusBarIconPadding                = 0.25;
 static CGFloat const kVolumeIconAdditionalVerticalPadding = 0.075;
 
+// Discrete status-bar volume appearance. Used to skip redundant NSStatusItem.button.image updates,
+// which accumulate AppKit/SwiftUI heap on recent macOS.
+typedef NS_ENUM(NSInteger, BGMVolumeStatusBarAppearance) {
+    BGMVolumeStatusBarAppearanceUnset = -1,
+    BGMVolumeStatusBarAppearanceNoVolumeControl = 0,
+    BGMVolumeStatusBarAppearanceMuted = 1,
+    BGMVolumeStatusBarAppearanceLevel0 = 2,
+    BGMVolumeStatusBarAppearanceLevel1 = 3,
+    BGMVolumeStatusBarAppearanceLevel2 = 4,
+    BGMVolumeStatusBarAppearanceLevel3 = 5,
+};
+
+#if DEBUG
+static uint64_t gStatusBarIconUpdateCalls = 0;
+static uint64_t gStatusBarIconImageSets = 0;
+static uint64_t gStatusBarIconSkipped = 0;
+#endif
+
 @implementation BGMStatusBarItem
 {
     BGMAudioDeviceManager* audioDevices;
@@ -54,6 +72,7 @@ static CGFloat const kVolumeIconAdditionalVerticalPadding = 0.075;
     id __nullable clickEventHandler;
 
     BGMStatusBarIcon _icon;
+    BGMVolumeStatusBarAppearance appliedVolumeAppearance;
 }
 
 #pragma mark Initialisation
@@ -91,6 +110,8 @@ static CGFloat const kVolumeIconAdditionalVerticalPadding = 0.075;
 #pragma clang diagnostic pop
         }
 
+        appliedVolumeAppearance = BGMVolumeStatusBarAppearanceUnset;
+
         // Update the icon when BGMDevice's volume changes.
         BGMStatusBarItem* __weak weakSelf = self;
         volumeChangeListener = new BGMVolumeChangeListener(audioDevices.bgmDevice, [=] {
@@ -124,18 +145,16 @@ static CGFloat const kVolumeIconAdditionalVerticalPadding = 0.075;
 
 - (void) initIcons {
     // Load the icons.
+    //
+    // Always use asset-catalog bitmaps for the volume status-bar icons. On macOS 26+,
+    // NSImage system symbols are rendered through SwiftUI/IconServices and can accumulate
+    // AnimatableFrameAttribute / NSISIconImageRep heap while the status item is visible,
+    // even when we skip redundant setImage: calls.
     fermataIcon = [NSImage imageNamed:@"FermataIcon"];
-    if (@available(macOS 11.0, *)) {
-        volumeIcon0SoundWaves = [NSImage imageWithSystemSymbolName:@"speaker.fill" accessibilityDescription:nil];
-        volumeIcon1SoundWave = [NSImage imageWithSystemSymbolName:@"speaker.wave.1.fill" accessibilityDescription:nil];
-        volumeIcon2SoundWaves = [NSImage imageWithSystemSymbolName:@"speaker.wave.2.fill" accessibilityDescription:nil];
-        volumeIcon3SoundWaves = [NSImage imageWithSystemSymbolName:@"speaker.wave.3.fill" accessibilityDescription:nil];
-    } else {
-        volumeIcon0SoundWaves = [NSImage imageNamed:@"Volume0"];
-        volumeIcon1SoundWave = [NSImage imageNamed:@"Volume1"];
-        volumeIcon2SoundWaves = [NSImage imageNamed:@"Volume2"];
-        volumeIcon3SoundWaves = [NSImage imageNamed:@"Volume3"];
-    }
+    volumeIcon0SoundWaves = [NSImage imageNamed:@"Volume0"];
+    volumeIcon1SoundWave = [NSImage imageNamed:@"Volume1"];
+    volumeIcon2SoundWaves = [NSImage imageNamed:@"Volume2"];
+    volumeIcon3SoundWaves = [NSImage imageNamed:@"Volume3"];
 
     // Set the icons' sizes.
     NSRect statusBarItemFrame;
@@ -184,7 +203,18 @@ static CGFloat const kVolumeIconAdditionalVerticalPadding = 0.075;
 
 - (void) setImage:(NSImage*)image {
     // MACOSX_DEPLOYMENT_TARGET is 12.0+, so NSStatusItem.button is always available.
+    // Skip no-op assignments — repeated sets inflate AppKit/SwiftUI heap on macOS 26+.
+    if (statusBarItem.button.image == image) {
+#if DEBUG
+        gStatusBarIconSkipped++;
+#endif
+        return;
+    }
+
     statusBarItem.button.image = image;
+#if DEBUG
+    gStatusBarIconImageSets++;
+#endif
 }
 
 - (BGMStatusBarIcon) icon {
@@ -200,6 +230,7 @@ static CGFloat const kVolumeIconAdditionalVerticalPadding = 0.075;
     // Change the icon (i.e. the image). Dispatch this to the main thread because it changes the UI.
     dispatch_async(dispatch_get_main_queue(), ^{
         if (_icon == BGMFermataStatusBarIcon) {
+            appliedVolumeAppearance = BGMVolumeStatusBarAppearanceUnset;
             [self setImage:fermataIcon];
 
             // If the icon was greyed out, change it back.
@@ -212,6 +243,7 @@ static CGFloat const kVolumeIconAdditionalVerticalPadding = 0.075;
         } else {
             BGMAssert((_icon == BGMVolumeStatusBarIcon), "Unknown icon in enum");
 
+            appliedVolumeAppearance = BGMVolumeStatusBarAppearanceUnset;
             [self updateVolumeStatusBarIcon];
         }
     });
@@ -231,6 +263,10 @@ static CGFloat const kVolumeIconAdditionalVerticalPadding = 0.075;
               "updateVolumeStatusBarIcon called on non-main thread.");
     BGMAssert((self.icon == BGMVolumeStatusBarIcon), "Volume status bar icon not enabled");
 
+#if DEBUG
+    gStatusBarIconUpdateCalls++;
+#endif
+
     BGMAudioDevice bgmDevice = [audioDevices bgmDevice];
 
     // BGMDevice should never return an error for these calls, so we just swallow any exceptions and
@@ -240,21 +276,15 @@ static CGFloat const kVolumeIconAdditionalVerticalPadding = 0.075;
         AudioObjectPropertyElement element = kAudioObjectPropertyElementMain;
 
         BOOL hasVolume = bgmDevice.HasVolumeControl(scope, element);
-
-        // Show the button as greyed out if BGMDevice doesn't have a volume control (which means the
-        // output device doesn't have one).
-        if ([BGMStatusBarItem buttonAvailable]) {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wpartial-availability"
-            statusBarItem.button.appearsDisabled = !hasVolume;
-#pragma clang diagnostic pop
-        }
+        BGMVolumeStatusBarAppearance appearance = BGMVolumeStatusBarAppearanceNoVolumeControl;
+        NSImage* image = volumeIcon3SoundWaves;
 
         if (hasVolume) {
             if (bgmDevice.HasMuteControl(scope, element) &&
                     bgmDevice.GetMuteControlValue(scope, element)) {
                 // The device is muted, so use the zero waves icon.
-                [self setImage:volumeIcon0SoundWaves];
+                appearance = BGMVolumeStatusBarAppearanceMuted;
+                image = volumeIcon0SoundWaves;
             } else {
                 // Set the icon to reflect the device's volume.
                 double volume = bgmDevice.GetVolumeControlScalarValue(scope, element);
@@ -262,24 +292,63 @@ static CGFloat const kVolumeIconAdditionalVerticalPadding = 0.075;
                 // These values match the macOS volume status bar item, except for the first one. I
                 // don't know why, but at a very low volume macOS will show the zero waves icon even
                 // though the sound is still audible.
-                if (volume == 0.05) {
-                    [self setImage:volumeIcon0SoundWaves];
+                if (volume <= 0.05) {
+                    appearance = BGMVolumeStatusBarAppearanceLevel0;
+                    image = volumeIcon0SoundWaves;
                 } else if (volume < 0.33) {
-                    [self setImage:volumeIcon1SoundWave];
+                    appearance = BGMVolumeStatusBarAppearanceLevel1;
+                    image = volumeIcon1SoundWave;
                 } else if (volume < 0.66) {
-                    [self setImage:volumeIcon2SoundWaves];
+                    appearance = BGMVolumeStatusBarAppearanceLevel2;
+                    image = volumeIcon2SoundWaves;
                 } else {
-                    [self setImage:volumeIcon3SoundWaves];
+                    appearance = BGMVolumeStatusBarAppearanceLevel3;
+                    image = volumeIcon3SoundWaves;
                 }
             }
-        } else {
-            // Always use the full-volume icon when the device has no volume control.
-            [self setImage:volumeIcon3SoundWaves];
         }
-    });
 
-    DebugMsg("BGMStatusBarItem::updateVolumeStatusBarIcon: Set icon to %s",
-             statusBarItem.button.image.name.UTF8String);
+        if (appearance == appliedVolumeAppearance) {
+#if DEBUG
+            gStatusBarIconSkipped++;
+            DebugMsg("BGMStatusBarItem::updateVolumeStatusBarIcon: skip appearance=%ld "
+                     "calls=%llu sets=%llu skipped=%llu",
+                     (long)appearance,
+                     (unsigned long long)gStatusBarIconUpdateCalls,
+                     (unsigned long long)gStatusBarIconImageSets,
+                     (unsigned long long)gStatusBarIconSkipped);
+#endif
+            return;
+        }
+
+        // Show the button as greyed out if BGMDevice doesn't have a volume control (which means the
+        // output device doesn't have one).
+        if ([BGMStatusBarItem buttonAvailable]) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wpartial-availability"
+            BOOL shouldDisable = !hasVolume;
+            if (statusBarItem.button.appearsDisabled != shouldDisable) {
+                statusBarItem.button.appearsDisabled = shouldDisable;
+            }
+#pragma clang diagnostic pop
+        }
+
+        [self setImage:image];
+        appliedVolumeAppearance = appearance;
+
+#if DEBUG
+        DebugMsg("BGMStatusBarItem::updateVolumeStatusBarIcon: Set icon to %s appearance=%ld "
+                 "calls=%llu sets=%llu skipped=%llu",
+                 statusBarItem.button.image.name.UTF8String,
+                 (long)appearance,
+                 (unsigned long long)gStatusBarIconUpdateCalls,
+                 (unsigned long long)gStatusBarIconImageSets,
+                 (unsigned long long)gStatusBarIconSkipped);
+#else
+        DebugMsg("BGMStatusBarItem::updateVolumeStatusBarIcon: Set icon to %s",
+                 statusBarItem.button.image.name.UTF8String);
+#endif
+    });
 }
 
 #pragma mark Debug Logging Menu Item

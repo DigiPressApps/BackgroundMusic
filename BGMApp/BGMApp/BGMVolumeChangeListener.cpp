@@ -17,7 +17,7 @@
 //  BGMVolumeChangeListener.cpp
 //  BGMApp
 //
-//  Copyright © 2019 Kyle Neideck
+//  Copyright © 2019, 2026 Kyle Neideck
 //
 
 // Self Include
@@ -28,26 +28,55 @@
 #import "BGMAudioDevice.h"
 
 // PublicUtility Includes
+#import "CADebugMacros.h"
 #import "CAException.h"
 #import "CAPropertyAddress.h"
+
+// System Includes
+#include <os/log.h>
+
+// STL Includes
+#include <atomic>
 
 
 #pragma clang assume_nonnull begin
 
+// Only volume and mute. ControlList / DeviceHasChanged used to be included, but on recent macOS
+// they can fire in storms and drive redundant AppKit/SwiftUI status-item work. Volume sync on
+// device changes still notifies via VolumeScalar / Mute.
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wexit-time-destructors"
 const static std::vector<CAPropertyAddress> kVolumeChangeProperties = {
-        // Output volume changes
         CAPropertyAddress(kAudioDevicePropertyVolumeScalar, kAudioObjectPropertyScopeOutput),
-        // Mute/unmute
         CAPropertyAddress(kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput),
-        // Received when controls are added to or removed from the device.
-        CAPropertyAddress(kAudioObjectPropertyControlList),
-        // Received when the device has changed and "clients should re-evaluate everything they need
-        // to know about the device, particularly the layout and values of the controls".
-        CAPropertyAddress(kAudioDevicePropertyDeviceHasChanged)
 };
 #pragma clang diagnostic pop
+
+namespace {
+
+std::atomic<uint64_t> gVolumeNotifications{0};
+std::atomic<uint64_t> gMuteNotifications{0};
+std::atomic<uint64_t> gOtherNotifications{0};
+std::atomic<uint64_t> gHandlerInvocations{0};
+
+void LogStatsIfNeeded(void)
+{
+    uint64_t handlers = gHandlerInvocations.load();
+    // Log every 500 handler invocations so Release overnight runs leave a trail in unified log.
+    if ((handlers % 500) != 0) {
+        return;
+    }
+
+    os_log(OS_LOG_DEFAULT,
+           "BGMVolumeChangeListener stats: volume=%{public}llu mute=%{public}llu "
+           "other=%{public}llu handler=%{public}llu",
+           (unsigned long long)gVolumeNotifications.load(),
+           (unsigned long long)gMuteNotifications.load(),
+           (unsigned long long)gOtherNotifications.load(),
+           (unsigned long long)handlers);
+}
+
+}  // namespace
 
 BGMVolumeChangeListener::BGMVolumeChangeListener(BGMAudioDevice device,
                                                  std::function<void(void)> handler)
@@ -58,18 +87,23 @@ BGMVolumeChangeListener::BGMVolumeChangeListener(BGMAudioDevice device,
     // mutes/unmutes their audio.
     mListenerBlock =
             Block_copy(^(UInt32 inNumberAddresses, const AudioObjectPropertyAddress* inAddresses) {
-                // The docs for AudioObjectPropertyListenerBlock say inAddresses will always contain
-                // at least one property the block is listening to, so there's no need to check it.
-                (void)inNumberAddresses;
-                (void)inAddresses;
+                for (UInt32 i = 0; i < inNumberAddresses; i++) {
+                    AudioObjectPropertySelector selector = inAddresses[i].mSelector;
+                    if (selector == kAudioDevicePropertyVolumeScalar) {
+                        gVolumeNotifications.fetch_add(1);
+                    } else if (selector == kAudioDevicePropertyMute) {
+                        gMuteNotifications.fetch_add(1);
+                    } else {
+                        gOtherNotifications.fetch_add(1);
+                    }
+                }
+                gHandlerInvocations.fetch_add(1);
+                LogStatsIfNeeded();
 
                 // Call the callback.
                 handler();
             });
 
-    // Register for a number of properties that might indicate that clients need to update. For
-    // example, the mute property changing means UI elements that display the volume will need to be
-    // updated, even though it's not strictly a change in volume.
     for(CAPropertyAddress property : kVolumeChangeProperties)
     {
         // Instead of swallowing exceptions here, we could try again later, but I doubt it would be
@@ -97,4 +131,3 @@ BGMVolumeChangeListener::~BGMVolumeChangeListener()
 }
 
 #pragma clang assume_nonnull end
-

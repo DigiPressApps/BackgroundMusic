@@ -35,6 +35,9 @@
 // System Includes
 #import <CoreAudio/AudioHardware.h>
 
+// STL / libc
+#include <cmath>
+
 
 #pragma clang assume_nonnull begin
 
@@ -49,6 +52,10 @@ NSString* const __nonnull      kGenericOutputDeviceName = @"Output Device";
     BGMAudioDevice outputDevice;
     BGMVolumeChangeListener* volumeChangeListener;
     AudioObjectPropertyListenerBlock updateLabelListenerBlock;
+    BOOL hasAppliedVolumeSliderState;
+    BOOL appliedVolumeSliderEnabled;
+    double appliedVolumeSliderValue;
+    BOOL menuIsTracking;
 }
 
 // TODO: Show the output device's icon next to its name.
@@ -69,6 +76,10 @@ NSString* const __nonnull      kGenericOutputDeviceName = @"Output Device";
 
         // volumeChangeListener and updateLabelListenerBlock are initialised in the methods called
         // below.
+        hasAppliedVolumeSliderState = NO;
+        appliedVolumeSliderEnabled = NO;
+        appliedVolumeSliderValue = -1.0;
+        menuIsTracking = NO;
 
         // Apply our custom view from MainMenu.xib.
         self.view = view;
@@ -79,16 +90,55 @@ NSString* const __nonnull      kGenericOutputDeviceName = @"Output Device";
 
         // Register a listener so we can update if the output device's data source changes.
         [self addOutputDeviceDataSourceListener];
+
+        // macOS 26+ NSSlider is SwiftUI-backed (DesignLibrary). Updating it while the menu is
+        // closed still dirties AttributeGraph and grows heap overnight. Only sync while open.
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(menuDidBeginTracking:)
+                                                     name:NSMenuDidBeginTrackingNotification
+                                                   object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(menuDidEndTracking:)
+                                                     name:NSMenuDidEndTrackingNotification
+                                                   object:nil];
     }
 
     return self;
 }
 
 - (void) dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+
     // Remove the audio property listeners.
     // TODO: This call isn't thread safe. (But currently this dealloc method is only called if
     //       there's an error.)
     [self removeOutputDeviceDataSourceListener];
+
+    delete volumeChangeListener;
+    volumeChangeListener = nullptr;
+}
+
+- (BOOL) isOurMenu:(id __nullable)menuObject {
+    return menuObject == self.menu;
+}
+
+- (void) menuDidBeginTracking:(NSNotification*)notification {
+    if (![self isOurMenu:notification.object]) {
+        return;
+    }
+
+    menuIsTracking = YES;
+    // Force a fresh sync when the user opens the menu.
+    hasAppliedVolumeSliderState = NO;
+    [self updateVolumeSlider];
+}
+
+- (void) menuDidEndTracking:(NSNotification*)notification {
+    if (![self isOurMenu:notification.object]) {
+        return;
+    }
+
+    menuIsTracking = NO;
 }
 
 - (void) initSlider {
@@ -102,7 +152,7 @@ NSString* const __nonnull      kGenericOutputDeviceName = @"Output Device";
     [self updateVolumeSlider];
 
     // Register a listener that will update the slider when the user changes the volume or
-    // mutes/unmutes their audio.
+    // mutes/unmutes their audio — but only while the menu is open (see updateVolumeSlider).
     BGMOutputVolumeMenuItem* __weak weakSelf = self;
     volumeChangeListener = new BGMVolumeChangeListener(audioDevices.bgmDevice, [=] {
         [weakSelf updateVolumeSlider];
@@ -114,6 +164,12 @@ NSString* const __nonnull      kGenericOutputDeviceName = @"Output Device";
 - (void) updateVolumeSlider {
     BGMAssert([[NSThread currentThread] isMainThread], "updateVolumeSlider on non-main thread.");
 
+    // During init, menuIsTracking is NO but we still need the initial value. Allow updates when
+    // the slider has never been applied yet, or while the menu is open.
+    if (hasAppliedVolumeSliderState && !menuIsTracking) {
+        return;
+    }
+
     BGMAudioDevice bgmDevice = [audioDevices bgmDevice];
 
     // BGMDevice should never return an error for these calls, so we just swallow any exceptions and
@@ -121,25 +177,32 @@ NSString* const __nonnull      kGenericOutputDeviceName = @"Output Device";
     // more important calls.)
     BGMLogAndSwallowExceptions("BGMOutputVolumeMenuItem::updateVolumeSlider", ([&] {
         BOOL hasVolume = bgmDevice.HasSettableMainVolume(kScope);
-
-        // If the device doesn't have a main volume control, we disable the slider and set it to
-        // full (or to zero, if muted).
-        volumeSlider.enabled = hasVolume;
+        double newValue = 1.0;
 
         if (hasVolume) {
             // Set the slider to the current output volume. The slider values and volume values are
             // both from 0 to 1, so we can use the volume as is.
-            volumeSlider.doubleValue =
-                bgmDevice.GetVolumeControlScalarValue(kScope, kMainChannel);
-        } else {
-            volumeSlider.doubleValue = 1.0;
+            newValue = bgmDevice.GetVolumeControlScalarValue(kScope, kMainChannel);
         }
 
         // Set the slider to zero if the device is muted.
         if (bgmDevice.HasSettableMainMute(kScope) &&
             bgmDevice.GetMuteControlValue(kScope, kMainChannel)) {
-            volumeSlider.doubleValue = 0.0;
+            newValue = 0.0;
         }
+
+        // Skip no-op AppKit updates — volume notifications can fire faster than the UI needs.
+        if (hasAppliedVolumeSliderState &&
+                appliedVolumeSliderEnabled == hasVolume &&
+                fabs(appliedVolumeSliderValue - newValue) < kSliderEpsilon) {
+            return;
+        }
+
+        volumeSlider.enabled = hasVolume;
+        volumeSlider.doubleValue = newValue;
+        hasAppliedVolumeSliderState = YES;
+        appliedVolumeSliderEnabled = hasVolume;
+        appliedVolumeSliderValue = newValue;
     }));
 }
 

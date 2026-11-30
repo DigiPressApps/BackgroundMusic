@@ -428,6 +428,15 @@ static NSString* const kMoreAppsMenuTitle          = @"More Apps";
     pid_t appProcessID;
     NSString* __nullable appBundleID;
     BGMAppVolumesController* controller;
+    BOOL hasAppliedMuteAppearance;
+    BOOL appliedMuted;
+}
+
++ (NSImage* __nullable) cachedMuteImage:(BOOL)muted {
+#pragma unused(muted)
+    // Avoid SF Symbols here: on macOS 26+ they pull SwiftUI/IconServices into the menu and
+    // contribute to AttributeGraph growth. Text titles are enough for mute/unmute.
+    return nil;
 }
 
 - (NSString*) lastNonZeroVolumeDefaultsKey {
@@ -457,18 +466,21 @@ static NSString* const kMoreAppsMenuTitle          = @"More Apps";
 - (void) updateButtonForVolume:(int)volume {
     BOOL muted = [self isMuted:volume];
 
-    if ([NSImage respondsToSelector:@selector(imageWithSystemSymbolName:accessibilityDescription:)]) {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wpartial-availability"
-        NSString* symbol = muted ? @"speaker.slash.fill" : @"speaker.wave.2.fill";
-        NSString* description = muted ? @"Unmute" : @"Mute";
-        self.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:description];
-#pragma clang diagnostic pop
+    if (hasAppliedMuteAppearance && appliedMuted == muted) {
+        return;
+    }
+
+    NSImage* __nullable symbolImage = [BGMAVM_VolumeMute cachedMuteImage:muted];
+    if (symbolImage) {
+        self.image = symbolImage;
         self.imagePosition = NSImageOnly;
         self.title = @"";
     } else {
         self.title = muted ? @"Unmute" : @"Mute";
     }
+
+    hasAppliedMuteAppearance = YES;
+    appliedMuted = muted;
 }
 
 - (void) bgm_syncForVolume:(int)volume {
@@ -484,6 +496,8 @@ static NSString* const kMoreAppsMenuTitle          = @"More Apps";
     controller = ctrl;
     appProcessID = app.processIdentifier;
     appBundleID = app.bundleIdentifier;
+    hasAppliedMuteAppearance = NO;
+    appliedMuted = NO;
 
     self.target = self;
     self.action = @selector(mutePressed:);
